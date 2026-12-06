@@ -1,17 +1,17 @@
 {
  "date": "20261204",
- "generated": "2026-12-06T03:58:08Z",
+ "generated": "2026-12-06T03:59:31Z",
  "machine": "github-actions",
  "coverage": {
-  "ok": 450,
-  "fail": 1,
+  "ok": 451,
+  "fail": 0,
   "universe": 451
  },
  "breadth": {
   "up": 3,
-  "down": 447,
+  "down": 448,
   "above_ma5": 21,
-  "total": 450
+  "total": 451
  },
  "indices": {
   "上证指数": {
