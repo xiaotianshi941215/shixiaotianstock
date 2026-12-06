@@ -1,0 +1,35 @@
+name: daily
+on:
+  schedule:
+    - cron: '40 7 * * 1-5'
+  workflow_dispatch:
+  push:
+    paths:
+      - 'run_daily.py'
+      - 'universe.json'
+      - '.github/workflows/daily.yml'
+permissions:
+  contents: write
+concurrency:
+  group: daily
+  cancel-in-progress: false
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: run daily
+        env:
+          WB_INGEST_KEY: ${{ secrets.WB_INGEST_KEY }}
+        run: python run_daily.py
+      - name: commit data
+        run: |
+          git config user.name "daily-bot"
+          git config user.email "daily-bot@users.noreply.github.com"
+          git add data/daily.json
+          git commit -m "daily $(date -u +%F)" || echo "no change"
+          git push
