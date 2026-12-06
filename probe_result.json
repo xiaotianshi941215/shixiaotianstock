@@ -1,0 +1,64 @@
+{
+ "ip_echo": {
+  "ok": true,
+  "code": 200,
+  "bytes": 81,
+  "ms": 62,
+  "len": 81,
+  "head": "{\"country\":\"United States\",\"isp\":\"Microsoft Corporation\",\"query\":\"20.168.127.52\"}"
+ },
+ "tencent_spot": {
+  "ok": true,
+  "code": 200,
+  "bytes": 560,
+  "ms": 989,
+  "len": 554,
+  "head": "v_sz159915=\"51~创业板ETF易方达~159915~2.370~2.479~2.495~78085896~36583961~41501935~2.369~23828~2.368~34189~2.367~15365~2.366~27835~2.365~21072~2.370~134983~2.371~143011~2.372~29167~2.373",
+  "parsed": {
+   "name": "创业板ETF易方达",
+   "price": "2.370",
+   "prev": "2.479",
+   "bid1_price": "2.369",
+   "ask1_price": "2.370",
+   "fields": 26
+  }
+ },
+ "tencent_kline": {
+  "ok": true,
+  "code": 200,
+  "bytes": 3126,
+  "ms": 1165,
+  "len": 3126,
+  "head": "{\"code\":0,\"msg\":\"\",\"data\":{\"sz399006\":{\"day\":[[\"2026-11-09\",\"2494.630\",\"2458.560\",\"2511.710\",\"2458.010\",\"165434913.000\"],[\"2026-11-10\",\"2518.440\",\"2494.400\",\"2520.010\",\"2487.560\",\"",
+  "parsed": {
+   "parse_err": "Unterminated string starting at: line 1 column 180 (char 179"
+  }
+ },
+ "ths_board_k": {
+  "ok": true,
+  "code": 200,
+  "bytes": 11040,
+  "ms": 1500,
+  "len": 11040,
+  "head": "quotebridge_v6_line_48_881101_01_last({\"year\":{\"2007\":103,\"2008\":216,\"2009\":244,\"2010\":241,\"2011\":244,\"2012\":243,\"2013\":237,\"2014\":245,\"2015\":244,\"2016\":244,\"2017\":244,\"2018\":243,\"",
+  "parsed": {
+   "parse_err": "Expecting property name enclosed in double quotes: line 1 co"
+  }
+ },
+ "sge_daily": {
+  "ok": true,
+  "code": 200,
+  "bytes": 43342,
+  "ms": 1786,
+  "len": 41448,
+  "head": "<!DOCTYPE html PUBLIC \"-//W3C//DTD XHTML 1.0 Transitional//EN\" \"http://www.w3.org/TR/xhtml1/DTD/xhtml1-transitional.dtd\"> <html xmlns=\"http://www.w3.org/1999/xhtml\"> <head>",
+  "parsed": {
+   "rows": 0,
+   "col_th": 0,
+   "has_year": false
+  }
+ },
+ "_run": {
+  "utc": "2026-12-06T03:21:55Z"
+ }
+}
