@@ -7,6 +7,7 @@
 
 只做确定性计算，不接 LLM：同输入同输出。
 """
+# TRIGGER_TAG v1
 import json
 import os
 import re
