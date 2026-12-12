@@ -7,7 +7,6 @@
 
 只做确定性计算，不接 LLM：同输入同输出。
 """
-# TRIGGER_TAG v1
 import json
 import os
 import re
@@ -179,6 +178,15 @@ def main():
                          "score": score_of(m)})
 
     latest = max((r["date"] for r in rows), default="")
+    # 数据日校验：抓到的最新K线日必须是"今天（北京时间）"才写云表。
+    # 若把定时提前到 15:05，板块日K往往还没定稿，latest 仍是上一交易日——
+    # 此时直接跳过写入，绝不把昨天的数据冒充今天的方向（周末同理）。
+    import datetime as _dt
+    bj_today = (_dt.datetime.utcnow() + _dt.timedelta(hours=8)).strftime("%Y-%m-%d")
+    if latest and latest != bj_today:
+        print("[SKIP] 板块日K最新日=%s ≠ 北京今日=%s（数据未定稿/非交易日），跳过写云表"
+              % (latest, bj_today))
+        return 0
     rows = [r for r in rows if r["date"] == latest]
     rows.sort(key=lambda r: r["score"], reverse=True)
 
