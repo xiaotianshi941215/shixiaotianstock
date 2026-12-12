@@ -1,45 +1,258 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""临时探针 v3：验证同花顺「指数日K」是否可用（用于替换腾讯）。
-只打印结果，不写任何数据。"""
+"""
+每日方向生成（在 GitHub Actions 上跑，不依赖任何个人电脑）
+数据源：同花顺板块日K（48_/33_ 前缀）+ 腾讯指数日K
+产出：板块强度排名 → 方向清单（含触发/失效条件）→ 写云表 wb_daily + 仓库 data/daily.json
+
+只做确定性计算，不接 LLM：同输入同输出。
+"""
 import json
+import os
 import re
 import time
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor, as_completed
 
 UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/120.0 Safari/537.36")
 THS = "https://d.10jqka.com.cn/v6/line/%s/01/last.js"
-REF = "https://q.10jqka.com.cn/"
+TXK = "https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param=%s,day,,,%d,qfq"
 
-# 候选：同花顺指数代码写法
-CASES = ["1A0001", "399001", "399006", "000688", "1B0300", "48_881121"]
+CLOUD = "https://astock-research-hub-57543.app.workbuddy.host/.cloud/database/rest"
+PUBKEY = "wbpk_7tkk4Jfq5C7nvlc0gx825e_ruaERHstlhZ34F4gq17yrvxlFaq4lXYG"
+INGEST_KEY = os.environ.get("WB_INGEST_KEY", "")
 
-for code in CASES:
-    t0 = time.time()
-    url = THS % code
-    try:
-        req = urllib.request.Request(url, headers={"User-Agent": UA, "Referer": REF})
-        with urllib.request.urlopen(req, timeout=20) as r:
-            raw = r.read()
-    except Exception as e:
-        print("[FAIL] %-10s %s: %s" % (code, type(e).__name__, e))
-        continue
+INDEXES = [
+    ("sh000001", "上证指数"),
+    ("sz399001", "深证成指"),
+    ("sz399006", "创业板指"),
+    ("sh000688", "科创50"),
+]
+
+
+def fetch(url, ref=None, timeout=20, retries=2):
+    for i in range(retries + 1):
+        try:
+            h = {"User-Agent": UA}
+            if ref:
+                h["Referer"] = ref
+            return urllib.request.urlopen(
+                urllib.request.Request(url, headers=h), timeout=timeout).read()
+        except Exception:
+            if i == retries:
+                return None
+            time.sleep(1 + i)
+    return None
+
+
+def ths_series(code):
+    """板块日K -> [(date, close), ...]"""
+    sym = ("48_" if str(code).startswith("8") else "33_") + str(code)
+    raw = fetch(THS % sym, "https://q.10jqka.com.cn/")
+    if not raw:
+        return None
     txt = raw.decode("utf-8", "ignore")
     m = re.search(r"\((\{.*\})\)\s*;?\s*$", txt, re.S)
     if not m:
-        print("[NOPARSE] %-10s head=%s" % (code, txt[:80]))
-        continue
+        return None
     try:
         d = json.loads(m.group(1))
-    except Exception as e:
-        print("[BADJSON] %-10s %s" % (code, e))
-        continue
-    price = d.get("price") or ""
-    n = len(str(price).split(",")) if price else 0
-    dates = (d.get("dates") or "")
-    print("[OK  ] %-10s %4dms series=%d  name=%s  lastdate=%s  lastclose=%s"
-          % (code, (time.time() - t0) * 1000, n, d.get("name"),
-             str(dates).split(",")[-1], str(price).split(",")[-1]))
+    except Exception:
+        return None
+    out = []
+    for row in (d.get("data") or "").split(";"):
+        f = row.split(",")
+        if len(f) < 5:
+            continue
+        try:
+            out.append((f[0], float(f[4])))
+        except ValueError:
+            continue
+    return out if len(out) >= 6 else None
 
-print("PROBE3_DONE")
+
+def tx_series(sym, n=40):
+    raw = fetch(TXK % (sym, n), "https://gu.qq.com/")
+    if not raw:
+        return None
+    try:
+        j = json.loads(raw.decode("utf-8", "ignore"))
+        d = j["data"][sym]
+        k = d.get("qfqday") or d.get("day") or []
+        return [(r[0], float(r[2])) for r in k if len(r) >= 3]
+    except Exception:
+        return None
+
+
+def metrics(cl):
+    c = [x[1] for x in cl]
+    if len(c) < 6 or not c[-2]:
+        return None
+    chg = (c[-1] / c[-2] - 1) * 100
+    d5 = (c[-1] / c[-6] - 1) * 100
+    d20 = (c[-1] / c[-21] - 1) * 100 if len(c) >= 21 else None
+    ma5 = sum(c[-5:]) / 5
+    ma20 = sum(c[-20:]) / 20 if len(c) >= 20 else None
+    hi20 = max(c[-20:]) if len(c) >= 20 else max(c)
+    lo20 = min(c[-20:]) if len(c) >= 20 else min(c)
+    return {
+        "date": cl[-1][0],
+        "close": round(c[-1], 2),
+        "chg": round(chg, 2),
+        "d5": round(d5, 2),
+        "d20": (round(d20, 2) if d20 is not None else None),
+        "ma5": round(ma5, 2),
+        "ma20": (round(ma20, 2) if ma20 is not None else None),
+        "newhigh20": c[-1] >= hi20 - 1e-9,
+        # 位置：收盘在 20 日区间的位置，0=最低 1=最高
+        "pos20": round((c[-1] - lo20) / (hi20 - lo20), 3) if hi20 > lo20 else 1.0,
+    }
+
+
+def score_of(m):
+    s = 0.5 * m["chg"] + 0.3 * m["d5"] + 0.2 * (m["d20"] or 0.0)
+    if m["newhigh20"]:
+        s += 1.5
+    s += (m["pos20"] - 0.5) * 2.0
+    return round(s, 3)
+
+
+def build_directions(rows, latest):
+    good = [r for r in rows if r["chg"] > 0 and (r["d5"] or 0) > 0 and r["close"] > r["ma5"]]
+    good.sort(key=lambda r: r["score"], reverse=True)
+    tops = good[:5]
+
+    out = []
+    for r in tops:
+        state = "创新高" if r["newhigh20"] else ("强势" if r["pos20"] >= 0.7 else "反弹")
+        out.append({
+            "name": r["name"],
+            "code": r["code"],
+            "kind": r["kind"],
+            "chg": r["chg"],
+            "d5": r["d5"],
+            "d20": r["d20"],
+            "score": r["score"],
+            "state": state,
+            "close": r["close"],
+            "trigger": "次日收盘站上 %.2f（今收 +1%%）" % (r["close"] * 1.01),
+            "invalidate": "收盘跌破 5 日均线 %.2f" % r["ma5"],
+            "why": "当日 %+.2f%% · 5日 %+.2f%% · 20日 %s · 20日区间位置 %.0f%%"
+                   % (r["chg"], r["d5"], ("%+.2f%%" % r["d20"]) if r["d20"] is not None else "样本不足",
+                      r["pos20"] * 100),
+        })
+
+    if not out:
+        reason = "全市场板块今日无「涨 + 5日为正 + 站上5日线」同时满足者"
+        return [], reason
+    if len(out) < 3:
+        reason = "仅 %d 个板块同时满足三条件，方向稀薄，不宜分散" % len(out)
+    else:
+        reason = "三条件（当日涨 / 5日为正 / 站上5日线）同时满足且强度前 %d" % len(out)
+    return out, reason
+
+
+def main():
+    root = os.path.dirname(os.path.abspath(__file__))
+    with open(os.path.join(root, "universe.json"), encoding="utf-8") as f:
+        uni = json.load(f)
+
+    rows, fails = [], 0
+    with ThreadPoolExecutor(max_workers=8) as ex:
+        futs = {ex.submit(ths_series, b["c"]): b for b in uni}
+        for fu in as_completed(futs):
+            b = futs[fu]
+            try:
+                cl = fu.result()
+            except Exception:
+                cl = None
+            if not cl:
+                fails += 1
+                continue
+            m = metrics(cl)
+            if not m:
+                fails += 1
+                continue
+            rows.append({"name": b["n"], "code": b["c"], "kind": b["k"], **m,
+                         "score": score_of(m)})
+
+    latest = max((r["date"] for r in rows), default="")
+    # 数据日校验：抓到的最新K线日必须是"今天（北京时间）"才写云表。
+    # 若把定时提前到 15:05，板块日K往往还没定稿，latest 仍是上一交易日——
+    # 此时直接跳过写入，绝不把昨天的数据冒充今天的方向（周末同理）。
+    import datetime as _dt
+    bj_today = (_dt.datetime.utcnow() + _dt.timedelta(hours=8)).strftime("%Y-%m-%d")
+    if latest and latest != bj_today:
+        print("[SKIP] 板块日K最新日=%s ≠ 北京今日=%s（数据未定稿/非交易日），跳过写云表"
+              % (latest, bj_today))
+        return 0
+    rows = [r for r in rows if r["date"] == latest]
+    rows.sort(key=lambda r: r["score"], reverse=True)
+
+    idx = {}
+    for sym, name in INDEXES:
+        cl = tx_series(sym)
+        if not cl:
+            idx[name] = None
+            continue
+        c = [x[1] for x in cl]
+        idx[name] = {
+            "date": cl[-1][0],
+            "close": round(c[-1], 2),
+            "chg": round((c[-1] / c[-2] - 1) * 100, 2) if len(c) >= 2 else None,
+            "d5": round((c[-1] / c[-6] - 1) * 100, 2) if len(c) >= 6 else None,
+            "d20": round((c[-1] / c[-21] - 1) * 100, 2) if len(c) >= 21 else None,
+        }
+
+    dirs, reason = build_directions(rows, latest)
+    up = len([r for r in rows if r["chg"] > 0])
+    above = len([r for r in rows if r["close"] > r["ma5"]])
+
+    payload = {
+        "date": latest,
+        "generated": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "machine": "github-actions",
+        "coverage": {"ok": len(rows), "fail": fails, "universe": len(uni)},
+        "breadth": {"up": up, "down": len(rows) - up, "above_ma5": above,
+                    "total": len(rows)},
+        "indices": idx,
+        "directions": dirs,
+        "direction_note": reason,
+        "top_strength": [{"name": r["name"], "code": r["code"], "chg": r["chg"],
+                          "d5": r["d5"], "d20": r["d20"], "score": r["score"],
+                          "state": ("创新高" if r["newhigh20"] else "趋势")}
+                         for r in rows[:15]],
+        "weakest": [{"name": r["name"], "code": r["code"], "chg": r["chg"],
+                     "d5": r["d5"]} for r in rows[-8:]],
+    }
+
+    os.makedirs(os.path.join(root, "data"), exist_ok=True)
+    with open(os.path.join(root, "data", "daily.json"), "w", encoding="utf-8") as f:
+        json.dump(payload, f, ensure_ascii=False, indent=1)
+
+    print("date=%s coverage=%d/%d breadth=%d/%d directions=%d"
+          % (latest, len(rows), len(uni), up, len(rows), len(dirs)))
+
+    if not INGEST_KEY:
+        print("[WARN] WB_INGEST_KEY 未设置，跳过写云表（仓库里的 data/daily.json 已生成）")
+        return 0
+
+    body = json.dumps({"d": latest, "kind": "daily", "k": INGEST_KEY,
+                       "payload": payload}, ensure_ascii=False).encode("utf-8")
+    req = urllib.request.Request(
+        CLOUD + "/wb_daily", data=body, method="POST",
+        headers={"x-wb-webapp-access-key": PUBKEY,
+                 "Content-Type": "application/json",
+                 "Prefer": "return=minimal"})
+    try:
+        r = urllib.request.urlopen(req, timeout=30)
+        print("[OK] 云表写入", r.status)
+    except Exception as e:
+        print("[ERR] 云表写入失败:", type(e).__name__, str(e)[:200])
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
