@@ -177,9 +177,9 @@ def em_boards():
                     continue
             got += len(diff)
             print("[EM] %s pn=%d rows=%d total=%s acc=%d" % (fs, pn, len(diff), total, got))
+            # 注意：东财每页实际返回条数会被服务端压到 100，不能拿"当前页条数"当终止条件，
+            # 只认 total 或空页。
             if total and got >= total:
-                break
-            if len(diff) < 200:
                 break
             pn += 1
             time.sleep(0.6)
@@ -313,17 +313,6 @@ def main():
         print("[WARN] 东财快照失败:", type(e).__name__, str(e)[:120])
         em_list, em_day, em_idx = [], "", []
     print("[EM] boards=%d day=%s indices=%d" % (len(em_list), em_day or "-", len(em_idx)))
-
-    # TEMP-DIAG: 确认东财日K能否走 push2（若可以，指数历史也能统一到东财）
-    try:
-        _k = em_get("/api/qt/stock/kline/get?secid=1.000001&klt=101&fqt=1&lmt=5"
-                    "&fields1=f1,f2,f3&fields2=f51,f53")
-        print("[DIAG] push2日K:", ("ok rows=%d last=%s" % (
-            len(((_k or {}).get("data") or {}).get("klines") or []),
-            (((_k or {}).get("data") or {}).get("klines") or ["-"])[-1]))
-            if _k and _k.get("data") else "空/失败")
-    except Exception as _e:
-        print("[DIAG] push2日K 异常:", type(_e).__name__, str(_e)[:80])
 
     latest = max((r["date"] for r in rows), default="")
     # 数据日校验：抓到的最新K线日必须是"今天（北京时间）"才写云表。
