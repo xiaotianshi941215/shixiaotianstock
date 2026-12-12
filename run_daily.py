@@ -353,6 +353,11 @@ def main():
     up = len([r for r in rows if r["chg"] > 0])
     above = len([r for r in rows if r["close"] > r["ma5"]])
 
+    # 只有抓全才落库：东财会限流，半成品（如只有 300/1072）写进去会让日后切换口径失真。
+    em_full = len(em_list) >= 900
+    if em_list and not em_full:
+        print("[EM] 只拿到 %d/约1072，判定为限流半成品，本次不写入云表" % len(em_list))
+
     payload = {
         "date": latest,
         "generated": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
@@ -367,14 +372,14 @@ def main():
                           "d5": r["d5"], "d20": r["d20"], "score": r["score"],
                           "state": ("创新高" if r["newhigh20"] else "趋势")}
                          for r in rows[:15]],
-        "em": {
+        "em": ({
             "src": "eastmoney-push2",
             "date": em_day,
             "count": len(em_list),
             "fields": ["code", "name", "chg", "amount_yi", "mainflow_yi", "up", "down"],
             "list": em_list,
             "indices": em_idx,
-        },
+        } if em_full else None),
         "weakest": [{"name": r["name"], "code": r["code"], "chg": r["chg"],
                      "d5": r["d5"]} for r in rows[-8:]],
     }
