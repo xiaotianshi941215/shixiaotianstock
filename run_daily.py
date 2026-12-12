@@ -262,6 +262,16 @@ def main():
             rows.append({"name": b["n"], "code": b["c"], "kind": b["k"], **m,
                          "score": score_of(m)})
 
+    # 东财全量快照：与页面实时同源。放在日期闸门之前，任何一天都能从日志确认连通性；
+    # 真正写库仍受闸门约束（非交易日不落库）。
+    try:
+        em_list, em_day = em_boards()
+        em_idx = em_indices()
+    except Exception as e:
+        print("[WARN] 东财快照失败:", type(e).__name__, str(e)[:120])
+        em_list, em_day, em_idx = [], "", []
+    print("[EM] boards=%d day=%s indices=%d" % (len(em_list), em_day or "-", len(em_idx)))
+
     latest = max((r["date"] for r in rows), default="")
     # 数据日校验：抓到的最新K线日必须是"今天（北京时间）"才写云表。
     # 若把定时提前到 15:05，板块日K往往还没定稿，latest 仍是上一交易日——
@@ -289,15 +299,6 @@ def main():
             "d5": round((c[-1] / c[-6] - 1) * 100, 2) if len(c) >= 6 else None,
             "d20": round((c[-1] / c[-21] - 1) * 100, 2) if len(c) >= 21 else None,
         }
-
-    # 东财全量快照：与页面实时同源，逐日存云表累积历史（为将来彻底替代同花顺/腾讯做准备）
-    try:
-        em_list, em_day = em_boards()
-        em_idx = em_indices()
-    except Exception as e:
-        print("[WARN] 东财快照失败:", type(e).__name__, str(e)[:120])
-        em_list, em_day, em_idx = [], "", []
-    print("[EM] boards=%d day=%s indices=%d" % (len(em_list), em_day or "-", len(em_idx)))
 
     dirs, reason = build_directions(rows, latest)
     up = len([r for r in rows if r["chg"] > 0])
