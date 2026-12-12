@@ -11,9 +11,14 @@ import datetime as _dt
 import json
 import os
 import re
+import sys
 import time
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor, as_completed
+
+# 本机（国内 IP）跑时东财 push2delay 常无响应，且本机拿不全 451 个板块，
+# 所以本机只跑同花顺部分（方向清单本身就来自同花顺），东财快照留给 GitHub。
+SKIP_EM = ("--no-em" in sys.argv) or (os.environ.get("WB_NO_EM") == "1")
 
 UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/120.0 Safari/537.36")
@@ -314,8 +319,12 @@ def main():
     # 东财全量快照：与页面实时同源。放在日期闸门之前，任何一天都能从日志确认连通性；
     # 真正写库仍受闸门约束（非交易日不落库）。
     try:
-        em_list, em_day = em_boards()
-        em_idx = em_indices()
+        if SKIP_EM:
+            print("[EM] 本机模式，跳过东财快照（东财由 GitHub Actions 负责）")
+            em_list, em_day, em_idx = [], "", []
+        else:
+            em_list, em_day = em_boards()
+            em_idx = em_indices()
     except Exception as e:
         print("[WARN] 东财快照失败:", type(e).__name__, str(e)[:120])
         em_list, em_day, em_idx = [], "", []
@@ -397,16 +406,22 @@ def main():
 
     body = json.dumps({"d": latest, "kind": "daily", "k": INGEST_KEY,
                        "payload": payload}, ensure_ascii=False).encode("utf-8")
+    # on_conflict=d,kind + merge-duplicates：同一交易日重复跑是覆盖，不再堆重复行。
     req = urllib.request.Request(
-        CLOUD + "/wb_daily", data=body, method="POST",
+        CLOUD + "/wb_daily?on_conflict=d,kind", data=body, method="POST",
         headers={"x-wb-webapp-access-key": PUBKEY,
                  "Content-Type": "application/json",
-                 "Prefer": "return=minimal"})
+                 "Prefer": "resolution=merge-duplicates,return=minimal"})
     try:
         r = urllib.request.urlopen(req, timeout=30)
         print("[OK] 云表写入", r.status)
     except Exception as e:
-        print("[ERR] 云表写入失败:", type(e).__name__, str(e)[:200])
+        msg = ""
+        try:
+            msg = e.read().decode("utf-8", "ignore")[:160]
+        except Exception:
+            pass
+        print("[ERR] 云表写入失败:", type(e).__name__, msg or str(e)[:200])
         return 1
     return 0
 
