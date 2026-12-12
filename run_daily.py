@@ -107,18 +107,22 @@ def em_get(path, timeout=15):
 
 
 def em_get(path, timeout=15):
-    """按域名顺序尝试：push2 对海外开放，push2his 不开放。失败原因写日志。"""
+    """按域名顺序尝试：push2 对海外开放，push2his 不开放。
+    东财对高频请求会直接断连（实测连跑几次就被限流），所以失败要退避重试。"""
     last = ""
-    for host in EM_HOSTS:
-        raw = fetch("https://" + host + path, "https://quote.eastmoney.com/",
-                    timeout=timeout, retries=1)
-        if not raw:
-            last = host + ":无响应"
-            continue
-        try:
-            return json.loads(raw.decode("utf-8", "ignore"))
-        except Exception as e:
-            last = host + ":" + type(e).__name__
+    for attempt in range(3):
+        for host in EM_HOSTS:
+            raw = fetch("https://" + host + path, "https://quote.eastmoney.com/",
+                        timeout=timeout, retries=0)
+            if not raw:
+                last = host + ":无响应"
+                continue
+            try:
+                return json.loads(raw.decode("utf-8", "ignore"))
+            except Exception as e:
+                last = host + ":" + type(e).__name__
+        if attempt < 2:
+            time.sleep(3 + attempt * 3)
     if last:
         print("[EM] 抓取失败 " + last + " | " + path[:70])
     return None
@@ -309,6 +313,17 @@ def main():
         print("[WARN] 东财快照失败:", type(e).__name__, str(e)[:120])
         em_list, em_day, em_idx = [], "", []
     print("[EM] boards=%d day=%s indices=%d" % (len(em_list), em_day or "-", len(em_idx)))
+
+    # TEMP-DIAG: 确认东财日K能否走 push2（若可以，指数历史也能统一到东财）
+    try:
+        _k = em_get("/api/qt/stock/kline/get?secid=1.000001&klt=101&fqt=1&lmt=5"
+                    "&fields1=f1,f2,f3&fields2=f51,f53")
+        print("[DIAG] push2日K:", ("ok rows=%d last=%s" % (
+            len(((_k or {}).get("data") or {}).get("klines") or []),
+            (((_k or {}).get("data") or {}).get("klines") or ["-"])[-1]))
+            if _k and _k.get("data") else "空/失败")
+    except Exception as _e:
+        print("[DIAG] push2日K 异常:", type(_e).__name__, str(_e)[:80])
 
     latest = max((r["date"] for r in rows), default="")
     # 数据日校验：抓到的最新K线日必须是"今天（北京时间）"才写云表。
