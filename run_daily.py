@@ -106,41 +106,62 @@ def em_get(path, timeout=15):
     return None
 
 
+def em_page(fs, pn, pz=100):
+    q = ("/api/qt/clist/get?pn=%d&pz=%d&po=1&np=1&fltt=2&invt=2&fid=f3"
+         "&fs=" % (pn, pz) + fs.replace(":", "%3A").replace("+", "%2B") +
+         "&fields=" + EM_FIELDS)
+    d = em_get(q)
+    if not d:
+        return [], 0
+    data = d.get("data") or {}
+    diff = data.get("diff") or []
+    if isinstance(diff, dict):
+        diff = list(diff.values())
+    return diff, int(data.get("total") or 0)
+
+
 def em_boards():
-    """一次拉全 行业 + 概念 快照，返回 (list, 行情日)。
-    每行紧凑为 [code, name, chg, amount亿, 主力净流入亿, 上涨, 下跌]，压缩云表体积。"""
-    out, ts = [], 0
+    """翻页拉全 行业 + 概念 快照，返回 (list, 行情日)。
+    东财单页有硬上限（实测 200 条），必须翻页；每行紧凑为
+    [code, name, chg, amount亿, 主力净流入亿, 上涨, 下跌]，压缩云表体积。"""
+    out, ts, seen = [], 0, set()
     for fs in EM_BOARDS:
-        q = ("/api/qt/clist/get?pn=1&pz=600&po=1&np=1&fltt=2&invt=2&fid=f3"
-             "&fs=" + fs.replace(":", "%3A").replace("+", "%2B") +
-             "&fields=" + EM_FIELDS)
-        d = em_get(q)
-        if not d:
-            continue
-        diff = (d.get("data") or {}).get("diff") or []
-        if isinstance(diff, dict):
-            diff = list(diff.values())
-        for x in diff:
-            try:
-                code = str(x.get("f12") or "")
-                name = str(x.get("f14") or "")
-                raw_chg = x.get("f3")
-                if not code.startswith("BK") or not name:
+        first, total = em_page(fs, 1)
+        pages = [(fs, 1, first)]
+        if total > len(first):
+            need = (total + 99) // 100
+            with ThreadPoolExecutor(max_workers=6) as ex:
+                futs = {ex.submit(em_page, fs, pn): pn for pn in range(2, need + 1)}
+                for fu in as_completed(futs):
+                    try:
+                        diff, _ = fu.result()
+                    except Exception:
+                        continue
+                    if diff:
+                        pages.append((fs, futs[fu], diff))
+        for _fs, _pn, diff in pages:
+            for x in diff:
+                try:
+                    code = str(x.get("f12") or "")
+                    name = str(x.get("f14") or "")
+                    raw_chg = x.get("f3")
+                    if not code.startswith("BK") or not name or code in seen:
+                        continue
+                    if str(raw_chg) in ("-", "", "None"):
+                        continue
+                    seen.add(code)
+                    amt, mf = x.get("f6"), x.get("f62")
+                    out.append([
+                        code, name, round(float(raw_chg), 2),
+                        round(float(amt) / 1e8, 2) if str(amt) not in ("-", "", "None") else None,
+                        round(float(mf) / 1e8, 3) if str(mf) not in ("-", "", "None") else None,
+                        x.get("f104"), x.get("f105"),
+                    ])
+                    t = x.get("f124")
+                    if t and int(t) > ts:
+                        ts = int(t)
+                except Exception:
                     continue
-                if str(raw_chg) in ("-", "", "None"):
-                    continue
-                amt, mf = x.get("f6"), x.get("f62")
-                out.append([
-                    code, name, round(float(raw_chg), 2),
-                    round(float(amt) / 1e8, 2) if str(amt) not in ("-", "", "None") else None,
-                    round(float(mf) / 1e8, 3) if str(mf) not in ("-", "", "None") else None,
-                    x.get("f104"), x.get("f105"),
-                ])
-                t = x.get("f124")
-                if t and int(t) > ts:
-                    ts = int(t)
-            except Exception:
-                continue
     day = ""
     if ts:
         day = (_dt.datetime.utcfromtimestamp(ts) + _dt.timedelta(hours=8)).strftime("%Y-%m-%d")
