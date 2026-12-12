@@ -7,6 +7,7 @@
 
 只做确定性计算，不接 LLM：同输入同输出。
 """
+import datetime as _dt
 import json
 import os
 import re
@@ -18,6 +19,13 @@ UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/120.0 Safari/537.36")
 THS = "https://d.10jqka.com.cn/v6/line/%s/01/last.js"
 TXK = "https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param=%s,day,,,%d,qfq"
+
+# 东财快照：与页面浏览器端同一供应商、同一套 BK 代码与名称。
+# push2his（历史日K）对海外 IP 直接断连，所以这里只取快照；历史靠云表逐日累积。
+EM_HOSTS = ["push2.eastmoney.com", "push2delay.eastmoney.com"]
+EM_FIELDS = "f12,f14,f3,f6,f62,f104,f105,f124"
+EM_BOARDS = ["m:90+t:2", "m:90+t:3"]
+EM_IDX = "1.000001,0.399001,0.399006,1.000688"
 
 CLOUD = "https://astock-research-hub-57543.app.workbuddy.host/.cloud/database/rest"
 PUBKEY = "wbpk_7tkk4Jfq5C7nvlc0gx825e_ruaERHstlhZ34F4gq17yrvxlFaq4lXYG"
@@ -83,6 +91,83 @@ def tx_series(sym, n=40):
         return [(r[0], float(r[2])) for r in k if len(r) >= 3]
     except Exception:
         return None
+
+
+def em_get(path, timeout=15):
+    """按域名顺序尝试：push2 对海外开放，push2his 不开放。"""
+    for host in EM_HOSTS:
+        raw = fetch("https://" + host + path, "https://quote.eastmoney.com/",
+                    timeout=timeout, retries=0)
+        if raw:
+            try:
+                return json.loads(raw.decode("utf-8", "ignore"))
+            except Exception:
+                continue
+    return None
+
+
+def em_boards():
+    """一次拉全 行业 + 概念 快照，返回 (list, 行情日)。
+    每行紧凑为 [code, name, chg, amount亿, 主力净流入亿, 上涨, 下跌]，压缩云表体积。"""
+    out, ts = [], 0
+    for fs in EM_BOARDS:
+        q = ("/api/qt/clist/get?pn=1&pz=600&po=1&np=1&fltt=2&invt=2&fid=f3"
+             "&fs=" + fs.replace(":", "%3A").replace("+", "%2B") +
+             "&fields=" + EM_FIELDS)
+        d = em_get(q)
+        if not d:
+            continue
+        diff = (d.get("data") or {}).get("diff") or []
+        if isinstance(diff, dict):
+            diff = list(diff.values())
+        for x in diff:
+            try:
+                code = str(x.get("f12") or "")
+                name = str(x.get("f14") or "")
+                raw_chg = x.get("f3")
+                if not code.startswith("BK") or not name:
+                    continue
+                if str(raw_chg) in ("-", "", "None"):
+                    continue
+                amt, mf = x.get("f6"), x.get("f62")
+                out.append([
+                    code, name, round(float(raw_chg), 2),
+                    round(float(amt) / 1e8, 2) if str(amt) not in ("-", "", "None") else None,
+                    round(float(mf) / 1e8, 3) if str(mf) not in ("-", "", "None") else None,
+                    x.get("f104"), x.get("f105"),
+                ])
+                t = x.get("f124")
+                if t and int(t) > ts:
+                    ts = int(t)
+            except Exception:
+                continue
+    day = ""
+    if ts:
+        day = (_dt.datetime.utcfromtimestamp(ts) + _dt.timedelta(hours=8)).strftime("%Y-%m-%d")
+    return out, day
+
+
+def em_indices():
+    """指数当日快照（与页面同源同字段）。"""
+    q = "/api/qt/ulist.np/get?fltt=2&secids=" + EM_IDX + "&fields=f2,f3,f12,f14,f124"
+    d = em_get(q)
+    rows = []
+    if not d:
+        return rows
+    diff = (d.get("data") or {}).get("diff") or []
+    if isinstance(diff, dict):
+        diff = list(diff.values())
+    for x in diff:
+        try:
+            rows.append({
+                "code": str(x.get("f12") or ""),
+                "name": str(x.get("f14") or ""),
+                "close": round(float(x.get("f2")), 2) if str(x.get("f2")) not in ("-", "") else None,
+                "chg": round(float(x.get("f3")), 2) if str(x.get("f3")) not in ("-", "") else None,
+            })
+        except Exception:
+            continue
+    return rows
 
 
 def metrics(cl):
@@ -205,6 +290,15 @@ def main():
             "d20": round((c[-1] / c[-21] - 1) * 100, 2) if len(c) >= 21 else None,
         }
 
+    # 东财全量快照：与页面实时同源，逐日存云表累积历史（为将来彻底替代同花顺/腾讯做准备）
+    try:
+        em_list, em_day = em_boards()
+        em_idx = em_indices()
+    except Exception as e:
+        print("[WARN] 东财快照失败:", type(e).__name__, str(e)[:120])
+        em_list, em_day, em_idx = [], "", []
+    print("[EM] boards=%d day=%s indices=%d" % (len(em_list), em_day or "-", len(em_idx)))
+
     dirs, reason = build_directions(rows, latest)
     up = len([r for r in rows if r["chg"] > 0])
     above = len([r for r in rows if r["close"] > r["ma5"]])
@@ -223,6 +317,14 @@ def main():
                           "d5": r["d5"], "d20": r["d20"], "score": r["score"],
                           "state": ("创新高" if r["newhigh20"] else "趋势")}
                          for r in rows[:15]],
+        "em": {
+            "src": "eastmoney-push2",
+            "date": em_day,
+            "count": len(em_list),
+            "fields": ["code", "name", "chg", "amount_yi", "mainflow_yi", "up", "down"],
+            "list": em_list,
+            "indices": em_idx,
+        },
         "weakest": [{"name": r["name"], "code": r["code"], "chg": r["chg"],
                      "d5": r["d5"]} for r in rows[-8:]],
     }
