@@ -106,7 +106,25 @@ def em_get(path, timeout=15):
     return None
 
 
-def em_page(fs, pn, pz=200):
+def em_get(path, timeout=15):
+    """按域名顺序尝试：push2 对海外开放，push2his 不开放。失败原因写日志。"""
+    last = ""
+    for host in EM_HOSTS:
+        raw = fetch("https://" + host + path, "https://quote.eastmoney.com/",
+                    timeout=timeout, retries=1)
+        if not raw:
+            last = host + ":无响应"
+            continue
+        try:
+            return json.loads(raw.decode("utf-8", "ignore"))
+        except Exception as e:
+            last = host + ":" + type(e).__name__
+    if last:
+        print("[EM] 抓取失败 " + last + " | " + path[:70])
+    return None
+
+
+def em_page(fs, pn, pz=600):
     q = ("/api/qt/clist/get?pn=%d&pz=%d&po=1&np=1&fltt=2&invt=2&fid=f3"
          "&fs=" % (pn, pz) + fs.replace(":", "%3A").replace("+", "%2B") +
          "&fields=" + EM_FIELDS)
@@ -122,14 +140,14 @@ def em_page(fs, pn, pz=200):
 
 def em_boards():
     """顺序翻页拉全 行业 + 概念 快照，返回 (list, 行情日)。
-    东财单页有硬上限（实测 pz 超过 200 仍只回 200 条），必须翻页。"""
+    东财对单页返回条数有硬上限（实测 pz=600 仍只回 200 条），必须按 pn 翻页。"""
     out, ts, seen = [], 0, set()
     for fs in EM_BOARDS:
-        pn, total, got = 1, None, 0
+        pn, total, got = 1, 0, 0
         while pn <= 8:
             diff, total = em_page(fs, pn)
             if not diff:
-                print("[EM] %s pn=%d 空页，停止" % (fs, pn))
+                print("[EM] %s pn=%d 空页（total=%s acc=%d），停止" % (fs, pn, total, got))
                 break
             for x in diff:
                 try:
@@ -160,6 +178,7 @@ def em_boards():
             if len(diff) < 200:
                 break
             pn += 1
+            time.sleep(0.6)
     day = ""
     if ts:
         day = (_dt.datetime.utcfromtimestamp(ts) + _dt.timedelta(hours=8)).strftime("%Y-%m-%d")
