@@ -147,10 +147,16 @@ def em_boards():
     东财对单页返回条数有硬上限（实测 pz=600 仍只回 200 条），必须按 pn 翻页。"""
     out, ts, seen = [], 0, set()
     for fs in EM_BOARDS:
-        pn, total, got = 1, 0, 0
+        pn, total, got, miss = 1, 0, 0, 0
         while pn <= 8:
             diff, total = em_page(fs, pn)
             if not diff:
+                # 被限流时不要直接放弃：等一会重试同一页，连续两次空页才停
+                if miss < 2:
+                    miss += 1
+                    print("[EM] %s pn=%d 空页，等待 10s 重试（%d/2）" % (fs, pn, miss))
+                    time.sleep(10)
+                    continue
                 print("[EM] %s pn=%d 空页（total=%s acc=%d），停止" % (fs, pn, total, got))
                 break
             for x in diff:
@@ -181,8 +187,9 @@ def em_boards():
             # 只认 total 或空页。
             if total and got >= total:
                 break
+            miss = 0
             pn += 1
-            time.sleep(0.6)
+            time.sleep(5)
     day = ""
     if ts:
         day = (_dt.datetime.utcfromtimestamp(ts) + _dt.timedelta(hours=8)).strftime("%Y-%m-%d")
