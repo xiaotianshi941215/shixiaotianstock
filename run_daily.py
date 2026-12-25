@@ -375,6 +375,11 @@ def main():
         "breadth": {"up": up, "down": len(rows) - up, "above_ma5": above,
                     "total": len(rows)},
         "indices": idx,
+        "boards": [{"name": r["name"], "code": r["code"], "kind": r["kind"],
+                    "chg": r["chg"], "d5": r["d5"], "d20": r["d20"],
+                    "close": r["close"], "score": r["score"],
+                    "state": ("创新高" if r["newhigh20"] else "趋势")}
+                   for r in rows],
         "directions": dirs,
         "direction_note": reason,
         "top_strength": [{"name": r["name"], "code": r["code"], "chg": r["chg"],
