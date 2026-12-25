@@ -336,7 +336,7 @@ def main():
     # 此时直接跳过写入，绝不把昨天的数据冒充今天的方向（周末同理）。
     import datetime as _dt
     bj_today = (_dt.datetime.utcnow() + _dt.timedelta(hours=8)).strftime("%Y-%m-%d")
-    if latest and latest != bj_today:
+    if latest and latest != bj_today.replace("-", ""):
         print("[SKIP] 板块日K最新日=%s ≠ 北京今日=%s（数据未定稿/非交易日），跳过写云表"
               % (latest, bj_today))
         return 0
